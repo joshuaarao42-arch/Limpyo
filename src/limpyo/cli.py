@@ -63,6 +63,6 @@ def main(argv: list[str] | None = None) -> int:
         _print_summary(moves)
         print("Changed your mind? Run: limpyo undo", args.folder)
         return 0
-    except (NotADirectoryError, OSError) as exc:
+    except (OSError, organizer.HistoryError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

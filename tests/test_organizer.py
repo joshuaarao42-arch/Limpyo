@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from limpyo import organizer
 from limpyo.categories import category_for
@@ -120,6 +121,32 @@ class CliTests(unittest.TestCase):
 
     def test_bad_folder_returns_error(self):
         self.assertEqual(main(["scan", "/definitely/not/here"]), 1)
+
+
+class DamagedHistoryTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self._tmp.name)
+        make(self.folder, "a.png")
+        self.history = self.folder / organizer.HISTORY_FILE
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_nothing_moves_when_history_is_damaged(self):
+        for content in ("{bad", "{}", "[1]", '[{"time": "x"}]'):
+            with self.subTest(content=content):
+                self.history.write_text(content, encoding="utf-8")
+                self.assertEqual(main(["organize", str(self.folder)]), 1)
+                self.assertEqual(main(["undo", str(self.folder)]), 1)
+                self.assertTrue((self.folder / "a.png").exists())
+                self.assertEqual(self.history.read_text(encoding="utf-8"), content)
+
+    def test_files_are_restored_when_history_cannot_be_saved(self):
+        with mock.patch.object(organizer, "_write_history", side_effect=OSError("disk full")):
+            self.assertEqual(main(["organize", str(self.folder)]), 1)
+        self.assertTrue((self.folder / "a.png").exists())
+        self.assertFalse((self.folder / "Images").exists())
 
 
 if __name__ == "__main__":
