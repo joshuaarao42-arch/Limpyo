@@ -13,6 +13,10 @@ from limpyo.categories import category_for
 HISTORY_FILE = ".limpyo_history.json"
 
 
+class HistoryError(Exception):
+    """The undo history cannot be read, so no files may be moved safely."""
+
+
 @dataclass(frozen=True)
 class Move:
     """A single planned file move. Paths are relative to the organized folder."""
@@ -66,6 +70,7 @@ def apply(folder: Path, moves: list[Move]) -> int:
     If a move fails, already-moved files are restored before the error is re-raised.
     """
     folder = Path(folder)
+    _read_history(folder)  # Fail before moving anything if undo could not be recorded.
     done: list[Move] = []
     try:
         for move in moves:
@@ -73,6 +78,8 @@ def apply(folder: Path, moves: list[Move]) -> int:
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(src), str(dst))
             done.append(move)
+        if done:
+            _append_history(folder, done)
     except Exception:
         # Do not leave a half-organized folder without a matching undo record.
         for move in reversed(done):
@@ -85,8 +92,6 @@ def apply(folder: Path, moves: list[Move]) -> int:
             except OSError:
                 pass
         raise
-    if done:
-        _append_history(folder, done)
     return len(done)
 
 
@@ -128,13 +133,25 @@ def _read_history(folder: Path) -> list[dict]:
     path = folder / HISTORY_FILE
     if not path.exists():
         return []
-    return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        runs = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(runs, list) or not all(isinstance(run["moves"], list) for run in runs):
+            raise ValueError("unexpected structure")
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HistoryError(
+            f"The undo history is damaged: {path}. No files were moved. "
+            "Rename or delete that file to continue; earlier runs can then no longer be undone."
+        ) from exc
+    return runs
 
 
 def _write_history(folder: Path, runs: list[dict]) -> None:
     path = folder / HISTORY_FILE
     if runs:
-        path.write_text(json.dumps(runs, indent=2), encoding="utf-8")
+        # Replace in one step so an interrupted write cannot damage the history.
+        temp = path.with_name(path.name + ".tmp")
+        temp.write_text(json.dumps(runs, indent=2), encoding="utf-8")
+        temp.replace(path)
     elif path.exists():
         path.unlink()
 
